@@ -24,6 +24,7 @@ PRODUCTS = {
         ),
         "details": "12-page full-color picture book · PDF ebook · yours to keep and re-read",
         "cover": "img/cover.webp",
+        "format": "pdf",
         "file": "princess-fairy-baby-dragon.pdf",
         "download_name": "The-Princess-the-Fairy-and-the-Baby-Dragon.pdf",
         "source": "static",
@@ -33,6 +34,86 @@ PRODUCTS = {
         "default_price": "4.99",
     },
 }
+
+
+PRODUCT_FORMATS = {
+    "pdf": {
+        "label": "Ebook (PDF)",
+        "short_label": "PDF ebook",
+        "download_label": "Download your ebook (PDF)",
+        "extension": ".pdf",
+        "mimetype": "application/pdf",
+    },
+    "mp3": {
+        "label": "Audiobook (MP3)",
+        "short_label": "MP3 audiobook",
+        "download_label": "Download your audiobook (MP3)",
+        "extension": ".mp3",
+        "mimetype": "audio/mpeg",
+    },
+}
+
+
+def normalize_product_format(value, product=None):
+    """Return ``pdf`` or ``mp3``, inferring legacy products as PDF.
+
+    Older dynamic rows/products predate the format field.  Their stored
+    mimetype/filename can identify them; anything unknown stays PDF so the
+    original catalog and previously uploaded ebooks keep working.
+    """
+    candidates = [value]
+    if isinstance(product, dict):
+        candidates.extend(
+            [
+                product.get("format"),
+                product.get("product_format"),
+                product.get("file_format"),
+            ]
+        )
+    for candidate in candidates:
+        normalized = str(candidate or "").strip().lower().lstrip(".")
+        if normalized in PRODUCT_FORMATS:
+            return normalized
+        if normalized in ("audio", "audiobook", "mpeg"):
+            return "mp3"
+        if normalized in ("ebook", "book"):
+            return "pdf"
+
+    if isinstance(product, dict):
+        mimetype = str(
+            product.get("file_mimetype") or product.get("pdf_mimetype") or ""
+        ).lower()
+        if mimetype in ("audio/mpeg", "audio/mp3"):
+            return "mp3"
+        for key in ("file_filename", "pdf_filename", "download_name", "file"):
+            filename = str(product.get(key) or "").lower()
+            if filename.endswith(".mp3"):
+                return "mp3"
+            if filename.endswith(".pdf"):
+                return "pdf"
+    return "pdf"
+
+
+def product_format(product):
+    if isinstance(product, dict):
+        return normalize_product_format(None, product)
+    return normalize_product_format(product)
+
+
+def format_info(product):
+    return PRODUCT_FORMATS[product_format(product)]
+
+
+def format_label(product):
+    return format_info(product)["label"]
+
+
+def format_short_label(product):
+    return format_info(product)["short_label"]
+
+
+def download_label(product):
+    return format_info(product)["download_label"]
 
 
 def get_static_product(slug):

@@ -23,7 +23,7 @@ services:
         value: "86400"
       # Admin page (/admin). All three are required before admin login works.
       # DATABASE_URL should be a permanent Postgres URL (for example Neon),
-      # because uploaded PDFs/covers are stored in the database.
+      # because uploaded PDF/MP3 book files and covers are stored in the database.
       - key: DATABASE_URL
         sync: false
       - key: ADMIN_USERNAME

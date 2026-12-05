@@ -40,7 +40,7 @@ def create_app(config_class=Config, config_overrides=None):
             title="That file is too large",
             message=(
                 "The upload was larger than this store accepts. Please use a "
-                "smaller PDF or cover image and try again."
+                "smaller book file or cover image and try again."
             ),
         ), 413
 

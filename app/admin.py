@@ -1,8 +1,9 @@
 """Admin login and book management.
 
 Admin is intentionally disabled until ADMIN_USERNAME, ADMIN_PASSWORD, and
-DATABASE_URL are configured in the environment.  Uploaded PDFs/covers are
-stored in the database, not on Render's ephemeral filesystem.
+DATABASE_URL are configured in the environment.  Uploaded book files
+(PDF ebooks or MP3 audiobooks) and covers are stored in the database, not on
+Render's ephemeral filesystem.
 """
 from __future__ import annotations
 
@@ -187,14 +188,66 @@ def _read_upload(file_storage, max_bytes, label):
         return None, None, f"Choose a {label} file."
     data = file_storage.read(max_bytes + 1)
     if len(data) > max_bytes:
-        limit_mb = max_bytes // (1024 * 1024)
-        return None, None, f"The {label} must be {limit_mb} MB or smaller."
+        if max_bytes >= 1024 * 1024:
+            limit = f"{max_bytes // (1024 * 1024)} MB"
+        else:
+            limit = f"{max_bytes} bytes"
+        return None, None, f"The {label} must be {limit} or smaller."
     if not data:
         return None, None, f"The {label} file was empty."
     return data, secure_filename(file_storage.filename), None
 
 
-def _validate_pdf(file_storage):
+def _is_mp3_data(data):
+    """Recognize an ID3-tagged MP3 or a raw MPEG audio frame.
+
+    Extension alone is not enough: an ID3v2 header must have a valid
+    syncsafe size, and a raw frame must have a plausible MPEG audio header
+    (frame sync, non-reserved version/layer, valid bitrate/sample-rate bits).
+    """
+    if len(data) >= 10 and data.startswith(b"ID3"):
+        # ID3v2: version (2 bytes), flags (1), syncsafe size (4 bytes whose
+        # high bits must all be clear).
+        return data[3] != 0xFF and data[4] != 0xFF and all(
+            byte < 0x80 for byte in data[6:10]
+        )
+    if len(data) < 4:
+        return False
+    header = int.from_bytes(data[:4], "big")
+    frame_sync = (header >> 21) & 0x7FF
+    version = (header >> 19) & 0x3
+    layer = (header >> 17) & 0x3
+    bitrate_index = (header >> 12) & 0xF
+    sample_rate_index = (header >> 10) & 0x3
+    return (
+        frame_sync == 0x7FF
+        and version != 0x1  # reserved
+        and layer != 0x0  # reserved
+        and bitrate_index not in (0x0, 0xF)
+        and sample_rate_index != 0x3  # reserved
+    )
+
+
+def _validate_book_file(file_storage, product_format):
+    product_format = products.normalize_product_format(product_format)
+    if product_format == "mp3":
+        data, filename, error = _read_upload(
+            file_storage,
+            int(current_app.config["MAX_AUDIO_UPLOAD_BYTES"]),
+            "MP3 audiobook",
+        )
+        if error:
+            return None, None, error
+        if os.path.splitext(filename)[1].lower() != ".mp3" or not _is_mp3_data(
+            data
+        ):
+            return (
+                None,
+                None,
+                "The book file must be a real MP3 ending in .mp3.",
+            )
+        return data, filename, None
+
     data, filename, error = _read_upload(
         file_storage,
         int(current_app.config["MAX_PDF_UPLOAD_BYTES"]),
@@ -207,6 +260,16 @@ def _validate_pdf(file_storage):
     ):
         return None, None, "The book file must be a real PDF ending in .pdf."
     return data, filename, None
+
+
+def _validate_pdf(file_storage):
+    """Backward-compatible wrapper for the original PDF-only validator."""
+    return _validate_book_file(file_storage, "pdf")
+
+
+def _uploaded_book_file():
+    # New forms use book_file; accept the original pdf field name too.
+    return request.files.get("book_file") or request.files.get("pdf")
 
 
 def _detect_image_mimetype(data):
@@ -251,6 +314,7 @@ def _book_form_values(existing=None):
             "blurb": _clean_text("blurb", 5000),
             "details": _clean_text("details", 1000),
             "price": request.form.get("price", "").strip(),
+            "format": request.form.get("format", "pdf").strip().lower() or "pdf",
             "active": request.form.get("active") == "1",
         }
     return {
@@ -264,6 +328,7 @@ def _book_form_values(existing=None):
             if existing.get("price_cents") is not None
             else ""
         ),
+        "format": products.product_format(existing) if existing else "pdf",
         "active": bool(existing.get("active", True)),
     }
 
@@ -280,6 +345,8 @@ def _validate_metadata(values):
     for field, label in labels.items():
         if not values[field]:
             errors.append(f"{label} is required.")
+    if values.get("format") not in products.PRODUCT_FORMATS:
+        errors.append("Choose either PDF ebook or MP3 audiobook format.")
     price_cents, price_error = _parse_price(values["price"])
     if price_error:
         errors.append(price_error)
@@ -295,9 +362,11 @@ def new_book():
         _validate_csrf()
         values = _book_form_values()
         price_cents, errors = _validate_metadata(values)
-        pdf_data, pdf_filename, pdf_error = _validate_pdf(request.files.get("pdf"))
-        if pdf_error:
-            errors.append(pdf_error)
+        file_data, file_filename, file_error = _validate_book_file(
+            _uploaded_book_file(), values["format"]
+        )
+        if file_error:
+            errors.append(file_error)
         cover_data, cover_filename, cover_mimetype, cover_error = _validate_cover(
             request.files.get("cover")
         )
@@ -321,9 +390,18 @@ def new_book():
                         "blurb": values["blurb"],
                         "details": values["details"],
                         "price_cents": price_cents,
-                        "pdf_data": pdf_data,
-                        "pdf_filename": pdf_filename,
-                        "pdf_mimetype": "application/pdf",
+                        "format": values["format"],
+                        "product_format": values["format"],
+                        "file_data": file_data,
+                        "file_filename": file_filename,
+                        "file_mimetype": products.PRODUCT_FORMATS[
+                            values["format"]
+                        ]["mimetype"],
+                        "pdf_data": file_data,
+                        "pdf_filename": file_filename,
+                        "pdf_mimetype": products.PRODUCT_FORMATS[
+                            values["format"]
+                        ]["mimetype"],
                         "cover_data": cover_data,
                         "cover_filename": cover_filename,
                         "cover_mimetype": cover_mimetype,
@@ -347,6 +425,8 @@ def new_book():
         csrf_token=_csrf_token(),
         book=None,
         max_pdf_mb=int(current_app.config["MAX_PDF_UPLOAD_BYTES"])
+        // (1024 * 1024),
+        max_audio_mb=int(current_app.config["MAX_AUDIO_UPLOAD_BYTES"])
         // (1024 * 1024),
         max_cover_mb=int(current_app.config["MAX_COVER_UPLOAD_BYTES"])
         // (1024 * 1024),
@@ -378,21 +458,37 @@ def edit_book(slug):
             "details": values["details"],
             "price_cents": price_cents,
             "active": values["active"],
+            "product_format": values["format"],
         }
 
-        pdf_file = request.files.get("pdf")
-        if pdf_file and pdf_file.filename:
-            pdf_data, pdf_filename, pdf_error = _validate_pdf(pdf_file)
-            if pdf_error:
-                errors.append(pdf_error)
+        book_file = _uploaded_book_file()
+        if book_file and book_file.filename:
+            file_data, file_filename, file_error = _validate_book_file(
+                book_file, values["format"]
+            )
+            if file_error:
+                errors.append(file_error)
             else:
+                mimetype = products.PRODUCT_FORMATS[values["format"]][
+                    "mimetype"
+                ]
                 updates.update(
                     {
-                        "pdf_data": pdf_data,
-                        "pdf_filename": pdf_filename,
-                        "pdf_mimetype": "application/pdf",
+                        "file_data": file_data,
+                        "file_filename": file_filename,
+                        "file_mimetype": mimetype,
+                        "pdf_data": file_data,
+                        "pdf_filename": file_filename,
+                        "pdf_mimetype": mimetype,
                     }
                 )
+        elif values["format"] != products.product_format(book):
+            # Changing PDF<->MP3 without a replacement would mislabel the
+            # existing bytes and serve them with the wrong type/name.
+            wanted = products.PRODUCT_FORMATS[values["format"]]["label"]
+            errors.append(
+                f"Choose the {wanted} file when changing the book format."
+            )
 
         cover_file = request.files.get("cover")
         if cover_file and cover_file.filename:
@@ -432,6 +528,8 @@ def edit_book(slug):
         csrf_token=_csrf_token(),
         book=book,
         max_pdf_mb=int(current_app.config["MAX_PDF_UPLOAD_BYTES"])
+        // (1024 * 1024),
+        max_audio_mb=int(current_app.config["MAX_AUDIO_UPLOAD_BYTES"])
         // (1024 * 1024),
         max_cover_mb=int(current_app.config["MAX_COVER_UPLOAD_BYTES"])
         // (1024 * 1024),

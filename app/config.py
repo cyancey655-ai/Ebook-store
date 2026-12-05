@@ -39,11 +39,13 @@ class Config:
     # If unset, the static storefront still works and /admin explains setup.
     DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
-    # Upload limits.  Dynamic PDFs/covers are stored as database bytes, so keep
-    # these bounded rather than accepting arbitrarily large files into memory.
+    # Upload limits.  Dynamic book files/covers are stored as database bytes,
+    # so keep these bounded rather than accepting arbitrarily large files into
+    # memory.  MP3 audiobooks need more room than PDF ebooks.
     MAX_PDF_UPLOAD_BYTES = _int_env("MAX_PDF_UPLOAD_MB", 25) * 1024 * 1024
+    MAX_AUDIO_UPLOAD_BYTES = _int_env("MAX_AUDIO_UPLOAD_MB", 100) * 1024 * 1024
     MAX_COVER_UPLOAD_BYTES = _int_env("MAX_COVER_UPLOAD_MB", 5) * 1024 * 1024
-    MAX_CONTENT_LENGTH = _int_env("MAX_UPLOAD_MB", 32) * 1024 * 1024
+    MAX_CONTENT_LENGTH = _int_env("MAX_UPLOAD_MB", 110) * 1024 * 1024
 
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"

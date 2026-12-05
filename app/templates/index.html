@@ -2,8 +2,8 @@
 {% block title %}Books by Charity Lynn Yancey{% endblock %}
 {% block content %}
 <section class="shop-intro">
-  <h1>Storybooks for little readers</h1>
-  <p>Sweet, sparkly picture books written by Charity Lynn Yancey — buy once, download instantly, read together forever.</p>
+  <h1>Books and audiobooks by Charity Lynn Yancey</h1>
+  <p>Buy once and download instantly — PDF ebooks to read and MP3 audiobooks to listen to anywhere.</p>
 </section>
 
 {% for item in catalog %}
@@ -14,6 +14,7 @@
     <h2>{{ item.product.title }}</h2>
     <p class="author">by {{ item.product.author }}</p>
     <span class="ages">{{ item.product.ages }}</span>
+    <span class="ages">{{ item.product.format_label }}</span>
     <p class="blurb">{{ item.product.blurb }}</p>
     <p class="details">{{ item.product.details }}</p>
     <p class="price">{{ item.price }}</p>

@@ -5,7 +5,7 @@
   <div class="admin-heading">
     <div>
       <h1>Your books</h1>
-      <p>Add new ebooks, change prices, hide books, or delete books you added here.</p>
+      <p>Add new ebooks and audiobooks, change prices, hide books, or delete books you added here.</p>
     </div>
     <form method="post" action="{{ url_for('admin.logout') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -29,6 +29,7 @@
         <h3>{{ book.title }}</h3>
         <p>by {{ book.author }} · {{ book.ages }} · {{ price_display(book) }}</p>
         <p class="fineprint">
+          {{ book.format_label }} ·
           {% if book.active %}Showing in store{% else %}Hidden from store{% endif %}
           · /buy/{{ book.slug }}
         </p>
@@ -62,7 +63,7 @@
     <div class="admin-book-info">
       <h3>{{ book.title }}</h3>
       <p>by {{ book.author }} · {{ book.ages }} · {{ price_display(book) }}</p>
-      <p class="fineprint">This original book is built into the store and is not edited here.</p>
+      <p class="fineprint">Ebook (PDF) · This original book is built into the store and is not edited here.</p>
     </div>
   </article>
   {% endfor %}

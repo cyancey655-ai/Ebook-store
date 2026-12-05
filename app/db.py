@@ -1,8 +1,14 @@
 """Permanent storage for books added through the admin page.
 
-Production uses Postgres through DATABASE_URL (for example Neon).  The PDF and
-cover bytes live in the database because Render's free-tier filesystem is
-ephemeral.  SQLite URLs are supported for local development and tests.
+Production uses Postgres through DATABASE_URL (for example Neon).  The book
+file (PDF ebook or MP3 audiobook) and cover bytes live in the database because
+Render's free-tier filesystem is ephemeral.  SQLite URLs are supported for
+local development and tests.
+
+Backward compatibility: the original byte/filename/mimetype columns are still
+named ``pdf_*``.  They now hold whichever downloadable file the product uses,
+while ``product_format`` (default ``pdf``) says how to label and serve it.
+Existing rows therefore migrate in place without copying large file bytes.
 
 The existing built-in book does not depend on this module: if DATABASE_URL is
 unset or temporarily unavailable, callers can fall back to the static catalog.
@@ -16,6 +22,8 @@ from contextlib import contextmanager
 from decimal import Decimal
 from urllib.parse import unquote, urlparse
 
+from . import products
+
 
 class DatabaseNotConfigured(RuntimeError):
     pass
@@ -27,8 +35,8 @@ class DatabaseUnavailable(RuntimeError):
 
 _METADATA_COLUMNS = """
     id, slug, title, author, ages, blurb, details, price_cents, active,
-    pdf_filename, pdf_mimetype, cover_filename, cover_mimetype,
-    created_at, updated_at
+    product_format, pdf_filename, pdf_mimetype, cover_filename,
+    cover_mimetype, created_at, updated_at
 """
 
 
@@ -128,6 +136,8 @@ def _schema_sql(config):
             details TEXT NOT NULL,
             price_cents INTEGER NOT NULL CHECK (price_cents > 0),
             active INTEGER NOT NULL DEFAULT 1,
+            product_format TEXT NOT NULL DEFAULT 'pdf'
+                CHECK (product_format IN ('pdf', 'mp3')),
             pdf_data BLOB NOT NULL,
             pdf_filename TEXT NOT NULL,
             pdf_mimetype TEXT NOT NULL DEFAULT 'application/pdf',
@@ -149,6 +159,8 @@ def _schema_sql(config):
         details TEXT NOT NULL,
         price_cents INTEGER NOT NULL CHECK (price_cents > 0),
         active BOOLEAN NOT NULL DEFAULT TRUE,
+        product_format TEXT NOT NULL DEFAULT 'pdf'
+            CHECK (product_format IN ('pdf', 'mp3')),
         pdf_data BYTEA NOT NULL,
         pdf_filename TEXT NOT NULL,
         pdf_mimetype TEXT NOT NULL DEFAULT 'application/pdf',
@@ -172,13 +184,41 @@ def init_db(config):
 
 def _ensure_schema(conn, config):
     conn.execute(_schema_sql(config))
+    # Migrate databases created before audiobook support.  The default makes
+    # every pre-existing uploaded book a PDF, which is what those rows are.
+    if _is_sqlite(database_url(config)):
+        columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(dynamic_books)")
+        }
+        if "product_format" not in columns:
+            conn.execute(
+                "ALTER TABLE dynamic_books ADD COLUMN product_format "
+                "TEXT NOT NULL DEFAULT 'pdf'"
+            )
+    else:
+        conn.execute(
+            "ALTER TABLE dynamic_books ADD COLUMN IF NOT EXISTS "
+            "product_format TEXT NOT NULL DEFAULT 'pdf'"
+        )
 
 
-def _row_to_book(row, include_pdf=False, include_cover=False):
+def _row_to_book(row, include_pdf=False, include_cover=False, include_file=False):
     if row is None:
         return None
     data = dict(row)
     price_cents = int(data["price_cents"])
+    product_format = products.normalize_product_format(
+        data.get("product_format"),
+        {
+            "pdf_filename": data.get("pdf_filename"),
+            "pdf_mimetype": data.get("pdf_mimetype"),
+        },
+    )
+    format_info = products.PRODUCT_FORMATS[product_format]
+    file_filename = data.get("pdf_filename") or (
+        f"{data['slug']}{format_info['extension']}"
+    )
+    file_mimetype = data.get("pdf_mimetype") or format_info["mimetype"]
     book = {
         "id": data["id"],
         "slug": data["slug"],
@@ -192,17 +232,27 @@ def _row_to_book(row, include_pdf=False, include_cover=False):
         "active": bool(data["active"]),
         "source": "dynamic",
         "cover": None,
-        "pdf_filename": data.get("pdf_filename"),
-        "pdf_mimetype": data.get("pdf_mimetype") or "application/pdf",
+        "format": product_format,
+        "product_format": product_format,
+        "format_label": format_info["label"],
+        "format_short_label": format_info["short_label"],
+        "download_label": format_info["download_label"],
+        # Generic aliases for new code; pdf_* aliases remain for compatibility.
+        "file_filename": file_filename,
+        "file_mimetype": file_mimetype,
+        "pdf_filename": file_filename,
+        "pdf_mimetype": file_mimetype,
         "cover_filename": data.get("cover_filename"),
         "cover_mimetype": data.get("cover_mimetype"),
-        "download_name": data.get("pdf_filename") or f"{data['slug']}.pdf",
+        "download_name": file_filename,
         "created_at": data.get("created_at"),
         "updated_at": data.get("updated_at"),
     }
-    if include_pdf:
-        pdf_data = data.get("pdf_data")
-        book["pdf_data"] = bytes(pdf_data) if pdf_data is not None else None
+    if include_pdf or include_file:
+        file_data = data.get("pdf_data")
+        file_data = bytes(file_data) if file_data is not None else None
+        book["file_data"] = file_data
+        book["pdf_data"] = file_data
     if include_cover:
         cover_data = data.get("cover_data")
         book["cover_data"] = bytes(cover_data) if cover_data is not None else None
@@ -226,13 +276,18 @@ def list_dynamic_books(config, active_only=True):
 
 
 def get_dynamic_book(
-    config, slug, active_only=False, include_pdf=False, include_cover=False
+    config,
+    slug,
+    active_only=False,
+    include_pdf=False,
+    include_cover=False,
+    include_file=False,
 ):
     if not database_configured(config) or not slug:
         return None
     ph = _placeholder(config)
     columns = _METADATA_COLUMNS
-    if include_pdf:
+    if include_pdf or include_file:
         columns += ", pdf_data"
     if include_cover:
         columns += ", cover_data"
@@ -244,7 +299,12 @@ def get_dynamic_book(
     with _connect(config) as conn:
         _ensure_schema(conn, config)
         row = conn.execute(sql, params).fetchone()
-    return _row_to_book(row, include_pdf=include_pdf, include_cover=include_cover)
+    return _row_to_book(
+        row,
+        include_pdf=include_pdf,
+        include_cover=include_cover,
+        include_file=include_file,
+    )
 
 
 def slug_exists(config, slug):
@@ -288,6 +348,7 @@ def create_dynamic_book(config, book):
         "details",
         "price_cents",
         "active",
+        "product_format",
         "pdf_data",
         "pdf_filename",
         "pdf_mimetype",
@@ -295,6 +356,10 @@ def create_dynamic_book(config, book):
         "cover_filename",
         "cover_mimetype",
     ]
+    product_format = products.normalize_product_format(
+        book.get("product_format") or book.get("format"), book
+    )
+    format_info = products.PRODUCT_FORMATS[product_format]
     values = [
         book["slug"],
         book["title"],
@@ -304,9 +369,12 @@ def create_dynamic_book(config, book):
         book["details"],
         int(book["price_cents"]),
         True if not _is_sqlite(database_url(config)) else 1,
-        book["pdf_data"],
-        book["pdf_filename"],
-        book.get("pdf_mimetype") or "application/pdf",
+        product_format,
+        book.get("file_data", book.get("pdf_data")),
+        book.get("file_filename") or book["pdf_filename"],
+        book.get("file_mimetype")
+        or book.get("pdf_mimetype")
+        or format_info["mimetype"],
         book["cover_data"],
         book["cover_filename"],
         book["cover_mimetype"],
@@ -323,7 +391,7 @@ def create_dynamic_book(config, book):
 
 
 def update_dynamic_book(config, slug, fields):
-    """Update metadata and optionally replace PDF/cover bytes."""
+    """Update metadata and optionally replace book-file/cover bytes."""
     allowed = {
         "title",
         "author",
@@ -332,6 +400,7 @@ def update_dynamic_book(config, slug, fields):
         "details",
         "price_cents",
         "active",
+        "product_format",
         "pdf_data",
         "pdf_filename",
         "pdf_mimetype",
@@ -339,7 +408,20 @@ def update_dynamic_book(config, slug, fields):
         "cover_filename",
         "cover_mimetype",
     }
+    fields = dict(fields)
+    if "format" in fields and "product_format" not in fields:
+        fields["product_format"] = fields.pop("format")
+    if "file_data" in fields and "pdf_data" not in fields:
+        fields["pdf_data"] = fields.pop("file_data")
+    if "file_filename" in fields and "pdf_filename" not in fields:
+        fields["pdf_filename"] = fields.pop("file_filename")
+    if "file_mimetype" in fields and "pdf_mimetype" not in fields:
+        fields["pdf_mimetype"] = fields.pop("file_mimetype")
     updates = {key: value for key, value in fields.items() if key in allowed}
+    if "product_format" in updates:
+        updates["product_format"] = products.normalize_product_format(
+            updates["product_format"]
+        )
     if not updates:
         return get_dynamic_book(config, slug)
     if "active" in updates and _is_sqlite(database_url(config)):

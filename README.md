@@ -1,8 +1,8 @@
 # Charity's Ebook Store
 
-A small, real online shop where Charity sells ebooks from her **own** website —
+A small, real online shop where Charity sells ebooks and audiobooks from her **own** website —
 no Amazon, no eBay. Buyers pay through Stripe Checkout (using Charity's
-existing Stripe account) and get their PDF download right after payment is
+existing Stripe account) and get their PDF or MP3 download right after payment is
 verified.
 
 **Built-in first book:** *The Princess, the Fairy, and the Baby Dragon* by
@@ -40,9 +40,10 @@ Charity Lynn Yancey.
    (server-side) whether that session's `payment_status` is really `paid`.
    No webhook is needed, and nobody can fake their way to a download by
    just visiting the success page.
-4. Only after Stripe confirms payment does the buyer see a download button.
+4. Only after Stripe confirms payment does the buyer see a download button
+   labeled for the product format (PDF ebook or MP3 audiobook).
    The link contains a signed token that expires (24 hours by default), so
-   the PDF is never sitting at a public, permanent, guessable URL.
+   the book file is never sitting at a public, permanent, guessable URL.
 
 This works for both the built-in book and active books added through admin.
 Hiding an admin-added book after a purchase does not block a verified buyer's
@@ -53,14 +54,20 @@ download.
 `/admin` lets Charity:
 
 - log in with credentials from environment variables;
-- add a book with title, author, ages, blurb, details, USD price, PDF upload,
+- add a book with title, author, ages, blurb, details, USD price, format
+  (PDF ebook or MP3 audiobook), matching book-file upload,
   and cover upload;
-- edit an admin-added book's metadata/price and optionally replace its PDF or
+- edit an admin-added book's metadata/price/format and optionally replace its
+  book file (a replacement file is required when changing PDF ↔ MP3) or
   cover;
 - show/hide an admin-added book; and
 - delete an admin-added book after confirmation.
 
-Admin-added PDFs and covers are stored as bytes in the database. This is
+Admin-added PDF/MP3 book files and covers are stored as bytes in the database. This is
+Existing databases migrate automatically: a `product_format` column is added
+with default `pdf`, so previously uploaded ebooks keep working unchanged. The
+original `pdf_*` storage columns now hold either format's bytes/filename/
+mimetype; no large-file copy or manual migration is needed.
 important on Render's free tier because its filesystem is ephemeral: files
 saved only to local disk would disappear on restart/redeploy.
 
@@ -80,10 +87,12 @@ If `ADMIN_USERNAME`, `ADMIN_PASSWORD`, or `DATABASE_URL` is missing, `/admin`
 shows a setup-needed message and stays disabled. The public storefront and
 built-in book checkout/download continue to work without the database.
 
-Upload limits default to 25 MB for a PDF, 5 MB for a cover, and 32 MB total.
-They can be changed with `MAX_PDF_UPLOAD_MB`, `MAX_COVER_UPLOAD_MB`, and
-`MAX_UPLOAD_MB`. Covers must be real JPG, PNG, GIF, or WebP images; book files
-must be real PDFs.
+Upload limits default to 25 MB for a PDF ebook, 100 MB for an MP3 audiobook,
+5 MB for a cover, and 110 MB total. They can be changed with
+`MAX_PDF_UPLOAD_MB`, `MAX_AUDIO_UPLOAD_MB`, `MAX_COVER_UPLOAD_MB`, and
+`MAX_UPLOAD_MB`. Covers must be real JPG, PNG, GIF, or WebP images; PDF
+uploads must have PDF magic bytes and MP3 uploads must have an ID3 header or
+valid MPEG audio frame header, with matching extensions.
 
 ## Graceful "not configured" modes
 

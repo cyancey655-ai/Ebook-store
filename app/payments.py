@@ -10,6 +10,8 @@ item from the name, description, and amount we send.
 """
 import stripe
 
+from . import products
+
 
 class CheckoutNotConfigured(RuntimeError):
     pass
@@ -41,7 +43,10 @@ def create_checkout_session(config, product, slug, unit_amount_cents):
                     "unit_amount": unit_amount_cents,
                     "product_data": {
                         "name": product["title"],
-                        "description": f"Ebook (PDF) by {product['author']} · {product['ages']}",
+                        "description": (
+                            f"{products.format_label(product)} by "
+                            f"{product['author']} · {product['ages']}"
+                        ),
                         # Managed Payments on her account requires a tax code.
                         "tax_code": config["STRIPE_TAX_CODE"],
                     },

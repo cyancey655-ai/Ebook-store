@@ -40,12 +40,19 @@
     <label>
       Details
       <input name="details" value="{{ values.details }}" maxlength="1000"
-             placeholder="12-page full-color picture book · PDF ebook" required>
+             placeholder="42-page gothic thriller · PDF ebook or MP3 audiobook" required>
     </label>
     <label>
-      Book PDF {% if book %}(leave blank to keep the current PDF){% endif %}
-      <input name="pdf" type="file" accept="application/pdf,.pdf" {% if not book %}required{% endif %}>
-      <span class="fineprint">PDF only, {{ max_pdf_mb }} MB or smaller.</span>
+      Format
+      <select name="format" required>
+        <option value="pdf" {% if values.format == 'pdf' %}selected{% endif %}>Ebook (PDF)</option>
+        <option value="mp3" {% if values.format == 'mp3' %}selected{% endif %}>Audiobook (MP3)</option>
+      </select>
+    </label>
+    <label>
+      Book file {% if book %}(leave blank to keep the current file; choose a new file if you change format){% endif %}
+      <input name="book_file" type="file" accept="application/pdf,.pdf,audio/mpeg,.mp3" {% if not book %}required{% endif %}>
+      <span class="fineprint">PDF ebook {{ max_pdf_mb }} MB or smaller, or MP3 audiobook {{ max_audio_mb }} MB or smaller. The file must match the format above.</span>
     </label>
     <label>
       Cover image {% if book %}(leave blank to keep the current cover){% endif %}

@@ -41,7 +41,7 @@ def _dynamic_books(active_only=True):
         return []
 
 
-def _get_product(slug, active_only=True, include_pdf=False):
+def _get_product(slug, active_only=True, include_pdf=False, include_file=False):
     static_product = products.get_static_product(slug)
     if static_product is not None:
         return static_product
@@ -53,6 +53,7 @@ def _get_product(slug, active_only=True, include_pdf=False):
             slug,
             active_only=active_only,
             include_pdf=include_pdf,
+            include_file=include_file,
         )
     except db.DatabaseUnavailable as exc:
         current_app.logger.warning("Dynamic book lookup unavailable: %s", exc)
@@ -65,11 +66,23 @@ def _cover_url(slug, product):
     return url_for("static", filename=product["cover"])
 
 
+def _with_format_labels(product):
+    product = dict(product)
+    product_format = products.product_format(product)
+    info = products.PRODUCT_FORMATS[product_format]
+    product["format"] = product_format
+    product["product_format"] = product_format
+    product["format_label"] = info["label"]
+    product["format_short_label"] = info["short_label"]
+    product["download_label"] = info["download_label"]
+    return product
+
+
 def _catalog():
     """Storefront view of the static book plus active dynamic books."""
     items = []
     for slug, product in products.PRODUCTS.items():
-        product = dict(product)
+        product = _with_format_labels(product)
         items.append(
             {
                 "slug": slug,
@@ -79,6 +92,7 @@ def _catalog():
             }
         )
     for product in _dynamic_books(active_only=True):
+        product = _with_format_labels(product)
         slug = product["slug"]
         items.append(
             {
@@ -194,6 +208,7 @@ def buy(slug):
     product = _get_product(slug, active_only=True)
     if product is None:
         abort(404)
+    product = _with_format_labels(product)
     if not current_app.config["STRIPE_SECRET_KEY"]:
         flash("Checkout isn't set up yet — please check back soon!", "info")
         return redirect(url_for("store.index"))
@@ -248,6 +263,8 @@ def success():
     # Include inactive dynamic books here: hiding a book after purchase should
     # not prevent a verified buyer from receiving their download.
     product = _get_product(slug, active_only=False)
+    if product is not None:
+        product = _with_format_labels(product)
     if product is None or session.payment_status != "paid":
         return render_template(
             "message.html",
@@ -297,19 +314,31 @@ def download(token):
         abort(404)
 
     slug = payload.get("slug", "")
-    product = _get_product(slug, active_only=False, include_pdf=True)
+    # Hidden books still download for a verified buyer (active_only=False).
+    product = _get_product(slug, active_only=False, include_file=True)
     if product is None:
         abort(404)
+    product = _with_format_labels(product)
+    format_info = products.PRODUCT_FORMATS[product["format"]]
+    download_name = product.get("download_name") or (
+        f"{slug}{format_info['extension']}"
+    )
+    if not download_name.lower().endswith(format_info["extension"]):
+        download_name = (
+            os.path.splitext(download_name)[0] + format_info["extension"]
+        )
 
     if product.get("source") == "dynamic":
-        pdf_data = product.get("pdf_data")
-        if not pdf_data:
+        file_data = product.get("file_data") or product.get("pdf_data")
+        if not file_data:
             abort(404)
         return send_file(
-            io.BytesIO(pdf_data),
-            mimetype="application/pdf",
+            io.BytesIO(file_data),
+            mimetype=product.get("file_mimetype")
+            or product.get("pdf_mimetype")
+            or format_info["mimetype"],
             as_attachment=True,
-            download_name=product.get("download_name") or f"{slug}.pdf",
+            download_name=download_name,
         )
 
     path = os.path.join(FILES_DIR, product["file"])
@@ -317,9 +346,9 @@ def download(token):
         abort(404)
     return send_file(
         path,
-        mimetype="application/pdf",
+        mimetype=format_info["mimetype"],
         as_attachment=True,
-        download_name=product["download_name"],
+        download_name=download_name,
     )
 
 
