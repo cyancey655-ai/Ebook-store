@@ -32,6 +32,7 @@ def create_checkout_session(config, product, slug, unit_amount_cents):
     base = config["APP_BASE_URL"]
     session = stripe.checkout.Session.create(
         mode="payment",
+        allow_promotion_codes=True,
         line_items=[
             {
                 "quantity": 1,
