@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Admin · Books by Charity Lynn Yancey{% endblock %}
+{% block content %}
+<section class="admin-card">
+  <div class="admin-heading">
+    <div>
+      <h1>Your books</h1>
+      <p>Add new ebooks, change prices, hide books, or delete books you added here.</p>
+    </div>
+    <form method="post" action="{{ url_for('admin.logout') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="secondary-button" type="submit">Log out</button>
+    </form>
+  </div>
+
+  {% if db_error %}
+  <p class="flash flash-error">The book database could not be reached: {{ db_error }}</p>
+  {% endif %}
+
+  <p><a class="buy-button" href="{{ url_for('admin.new_book') }}">Add a new book</a></p>
+
+  <h2>Books added in admin</h2>
+  {% if books %}
+  <div class="admin-book-list">
+    {% for book in books %}
+    <article class="admin-book">
+      <img class="admin-cover" src="{{ url_for('store.cover', slug=book.slug) }}" alt="Cover of {{ book.title }}">
+      <div class="admin-book-info">
+        <h3>{{ book.title }}</h3>
+        <p>by {{ book.author }} · {{ book.ages }} · {{ price_display(book) }}</p>
+        <p class="fineprint">
+          {% if book.active %}Showing in store{% else %}Hidden from store{% endif %}
+          · /buy/{{ book.slug }}
+        </p>
+        <div class="admin-actions">
+          <a class="secondary-button" href="{{ url_for('admin.edit_book', slug=book.slug) }}">Edit</a>
+          <form method="post" action="{{ url_for('admin.toggle_book', slug=book.slug) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="secondary-button" type="submit">
+              {% if book.active %}Hide{% else %}Show{% endif %}
+            </button>
+          </form>
+          <form method="post" action="{{ url_for('admin.delete_book', slug=book.slug) }}"
+                onsubmit="return confirm('Delete this book permanently?');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="confirm_delete" value="1">
+            <button class="danger-button" type="submit">Delete</button>
+          </form>
+        </div>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p>No admin-added books yet.</p>
+  {% endif %}
+
+  <h2>Built-in book</h2>
+  {% for slug, book in static_books %}
+  <article class="admin-book">
+    <img class="admin-cover" src="{{ url_for('static', filename=book.cover) }}" alt="Cover of {{ book.title }}">
+    <div class="admin-book-info">
+      <h3>{{ book.title }}</h3>
+      <p>by {{ book.author }} · {{ book.ages }} · {{ price_display(book) }}</p>
+      <p class="fineprint">This original book is built into the store and is not edited here.</p>
+    </div>
+  </article>
+  {% endfor %}
+</section>
+{% endblock %}

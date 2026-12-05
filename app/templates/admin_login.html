@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Admin login · Books by Charity Lynn Yancey{% endblock %}
+{% block content %}
+<section class="message-card admin-card">
+  <h1>Admin login</h1>
+  <p>Log in to add and manage your books.</p>
+  {% if error %}<p class="flash flash-error">{{ error }}</p>{% endif %}
+  <form method="post" action="{{ url_for('admin.login') }}" class="admin-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>
+      Username
+      <input name="username" autocomplete="username" required>
+    </label>
+    <label>
+      Password
+      <input name="password" type="password" autocomplete="current-password" required>
+    </label>
+    <button class="buy-button" type="submit">Log in</button>
+  </form>
+</section>
+{% endblock %}

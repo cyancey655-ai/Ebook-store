@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}{{ heading }} · Admin{% endblock %}
+{% block content %}
+<section class="admin-card">
+  <p><a href="{{ url_for('admin.dashboard') }}">← Back to your books</a></p>
+  <h1>{{ heading }}</h1>
+
+  {% if errors %}
+  <div class="flash flash-error">
+    <p><strong>Please fix these:</strong></p>
+    <ul>
+      {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  <form method="post" enctype="multipart/form-data" class="admin-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <label>
+      Title
+      <input name="title" value="{{ values.title }}" maxlength="200" required>
+    </label>
+    <label>
+      Author
+      <input name="author" value="{{ values.author }}" maxlength="200" required>
+    </label>
+    <label>
+      Ages
+      <input name="ages" value="{{ values.ages }}" maxlength="80" placeholder="Ages 2–5" required>
+    </label>
+    <label>
+      Price (USD)
+      <input name="price" value="{{ values.price }}" inputmode="decimal" placeholder="4.99" required>
+    </label>
+    <label>
+      Blurb
+      <textarea name="blurb" rows="6" maxlength="5000" required>{{ values.blurb }}</textarea>
+    </label>
+    <label>
+      Details
+      <input name="details" value="{{ values.details }}" maxlength="1000"
+             placeholder="12-page full-color picture book · PDF ebook" required>
+    </label>
+    <label>
+      Book PDF {% if book %}(leave blank to keep the current PDF){% endif %}
+      <input name="pdf" type="file" accept="application/pdf,.pdf" {% if not book %}required{% endif %}>
+      <span class="fineprint">PDF only, {{ max_pdf_mb }} MB or smaller.</span>
+    </label>
+    <label>
+      Cover image {% if book %}(leave blank to keep the current cover){% endif %}
+      <input name="cover" type="file" accept="image/jpeg,image/png,image/gif,image/webp,.jpg,.jpeg,.png,.gif,.webp" {% if not book %}required{% endif %}>
+      <span class="fineprint">JPG, PNG, GIF, or WebP, {{ max_cover_mb }} MB or smaller.</span>
+    </label>
+    <label class="checkbox-label">
+      <input name="active" type="checkbox" value="1" {% if values.active %}checked{% endif %}>
+      Show this book in the store
+    </label>
+
+    <button class="buy-button" type="submit">{{ submit_label }}</button>
+  </form>
+</section>
+{% endblock %}

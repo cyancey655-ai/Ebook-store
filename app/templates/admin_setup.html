@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Admin setup needed · Books by Charity Lynn Yancey{% endblock %}
+{% block content %}
+<section class="message-card admin-card">
+  <h1>Admin setup needed</h1>
+  <p>The admin page is disabled until these settings are added in Render:</p>
+  <ul class="admin-problems">
+    {% for problem in problems %}
+    <li>{{ problem }}</li>
+    {% endfor %}
+  </ul>
+  <p class="fineprint">
+    Set <strong>ADMIN_USERNAME</strong>, <strong>ADMIN_PASSWORD</strong>, and
+    <strong>DATABASE_URL</strong> in the ebook-store service’s Environment tab,
+    then save, rebuild, and deploy. The public storefront keeps working in the
+    meantime.
+  </p>
+</section>
+{% endblock %}

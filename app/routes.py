@@ -1,4 +1,5 @@
 """Storefront, checkout, payment verification, and download delivery."""
+import io
 import os
 
 import stripe
@@ -11,25 +12,79 @@ from flask import (
     render_template,
     request,
     send_file,
+    session,
     url_for,
 )
 from itsdangerous import BadSignature, SignatureExpired
 
-from . import downloads, payments, products
+from . import db, downloads, payments, products
 from .config import FILES_DIR
 
 bp = Blueprint("store", __name__)
 
 
+def _dynamic_books(active_only=True):
+    """Dynamic books, or [] if permanent storage is not available.
+
+    The built-in book must keep selling before DATABASE_URL is configured and
+    during a temporary database outage.
+    """
+    if not db.database_configured(current_app.config):
+        return []
+    try:
+        return db.list_dynamic_books(
+            current_app.config, active_only=active_only
+        )
+    except db.DatabaseUnavailable as exc:
+        current_app.logger.warning("Dynamic book catalog unavailable: %s", exc)
+        return []
+
+
+def _get_product(slug, active_only=True, include_pdf=False):
+    static_product = products.get_static_product(slug)
+    if static_product is not None:
+        return static_product
+    if not db.database_configured(current_app.config):
+        return None
+    try:
+        return db.get_dynamic_book(
+            current_app.config,
+            slug,
+            active_only=active_only,
+            include_pdf=include_pdf,
+        )
+    except db.DatabaseUnavailable as exc:
+        current_app.logger.warning("Dynamic book lookup unavailable: %s", exc)
+        return None
+
+
+def _cover_url(slug, product):
+    if product.get("source") == "dynamic":
+        return url_for("store.cover", slug=slug)
+    return url_for("static", filename=product["cover"])
+
+
 def _catalog():
-    """Storefront view of every product, with live prices."""
+    """Storefront view of the static book plus active dynamic books."""
     items = []
     for slug, product in products.PRODUCTS.items():
+        product = dict(product)
         items.append(
             {
                 "slug": slug,
                 "product": product,
                 "price": products.price_display(product),
+                "cover_url": _cover_url(slug, product),
+            }
+        )
+    for product in _dynamic_books(active_only=True):
+        slug = product["slug"]
+        items.append(
+            {
+                "slug": slug,
+                "product": product,
+                "price": products.price_display(product),
+                "cover_url": _cover_url(slug, product),
             }
         )
     return items
@@ -44,9 +99,36 @@ def index():
     )
 
 
+@bp.route("/covers/<slug>")
+def cover(slug):
+    if not db.database_configured(current_app.config):
+        abort(404)
+    try:
+        product = db.get_dynamic_book(
+            current_app.config,
+            slug,
+            active_only=False,
+            include_cover=True,
+        )
+    except db.DatabaseUnavailable:
+        abort(404)
+    if product is None or not product.get("cover_data"):
+        abort(404)
+    if not product.get("active") and not session.get("admin_authenticated"):
+        abort(404)
+    response = send_file(
+        io.BytesIO(product["cover_data"]),
+        mimetype=product.get("cover_mimetype") or "application/octet-stream",
+        as_attachment=False,
+        download_name=product.get("cover_filename") or f"{slug}-cover",
+    )
+    response.headers["Cache-Control"] = "public, max-age=3600"
+    return response
+
+
 @bp.route("/buy/<slug>", methods=["POST"])
 def buy(slug):
-    product = products.get_product(slug)
+    product = _get_product(slug, active_only=True)
     if product is None:
         abort(404)
     if not current_app.config["STRIPE_SECRET_KEY"]:
@@ -100,7 +182,9 @@ def success():
             ),
         )
     slug = (session.metadata or {}).get("product_slug", "")
-    product = products.get_product(slug)
+    # Include inactive dynamic books here: hiding a book after purchase should
+    # not prevent a verified buyer from receiving their download.
+    product = _get_product(slug, active_only=False)
     if product is None or session.payment_status != "paid":
         return render_template(
             "message.html",
@@ -148,9 +232,23 @@ def download(token):
         ), 403
     except BadSignature:
         abort(404)
-    product = products.get_product(payload.get("slug", ""))
+
+    slug = payload.get("slug", "")
+    product = _get_product(slug, active_only=False, include_pdf=True)
     if product is None:
         abort(404)
+
+    if product.get("source") == "dynamic":
+        pdf_data = product.get("pdf_data")
+        if not pdf_data:
+            abort(404)
+        return send_file(
+            io.BytesIO(pdf_data),
+            mimetype="application/pdf",
+            as_attachment=True,
+            download_name=product.get("download_name") or f"{slug}.pdf",
+        )
+
     path = os.path.join(FILES_DIR, product["file"])
     if not os.path.isfile(path):
         abort(404)
