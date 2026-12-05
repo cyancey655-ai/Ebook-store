@@ -12,6 +12,7 @@ from flask import (
     render_template,
     request,
     send_file,
+    send_from_directory,
     session,
     url_for,
 )
@@ -88,6 +89,68 @@ def _catalog():
             }
         )
     return items
+
+
+@bp.route("/sw.js")
+def service_worker():
+    """Serve the PWA worker from the root so it can cover store and admin."""
+    response = send_from_directory(
+        current_app.static_folder,
+        "sw.js",
+        mimetype="application/javascript",
+    )
+    response.headers["Cache-Control"] = "no-cache"
+    response.headers["Service-Worker-Allowed"] = "/"
+    return response
+
+
+def _icon_png(size, maskable=False):
+    from PIL import Image, ImageOps
+
+    cover_path = os.path.join(
+        current_app.static_folder, "img", "cover.webp"
+    )
+    with Image.open(cover_path) as cover:
+        cover = cover.convert("RGB")
+        if maskable:
+            inner = int(size * 0.78)
+            artwork = ImageOps.fit(
+                cover, (inner, inner), method=Image.Resampling.LANCZOS
+            )
+            icon = Image.new("RGB", (size, size), (142, 36, 170))
+            icon.paste(artwork, ((size - inner) // 2, (size - inner) // 2))
+        else:
+            icon = ImageOps.fit(
+                cover, (size, size), method=Image.Resampling.LANCZOS
+            )
+    output = io.BytesIO()
+    icon.save(output, format="PNG", optimize=True)
+    output.seek(0)
+    return output
+
+
+@bp.route("/icons/icon-<int:size>.png")
+def icon(size):
+    if size not in (192, 512):
+        abort(404)
+    response = send_file(
+        _icon_png(size), mimetype="image/png", max_age=86400
+    )
+    response.headers["Cache-Control"] = "public, max-age=86400"
+    return response
+
+
+@bp.route("/icons/icon-maskable-<int:size>.png")
+def maskable_icon(size):
+    if size not in (192, 512):
+        abort(404)
+    response = send_file(
+        _icon_png(size, maskable=True),
+        mimetype="image/png",
+        max_age=86400,
+    )
+    response.headers["Cache-Control"] = "public, max-age=86400"
+    return response
 
 
 @bp.route("/")

@@ -4,11 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Books by Charity Lynn Yancey{% endblock %}</title>
+  <meta name="theme-color" content="#8e24aa">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="{% if request.path.startswith('/admin') %}Books Admin{% else %}Charity Books{% endif %}">
+  <link rel="manifest" href="{{ url_for('static', filename='admin-manifest.webmanifest' if request.path.startswith('/admin') else 'manifest.webmanifest') }}">
+  <link rel="icon" type="image/png" sizes="192x192" href="{{ url_for('store.icon', size=192) }}">
+  <link rel="apple-touch-icon" sizes="192x192" href="{{ url_for('store.icon', size=192) }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <script defer src="{{ url_for('static', filename='js/install.js') }}"></script>
 </head>
 <body>
   <header class="site-header">
     <a class="brand" href="{{ url_for('store.index') }}">📚 Books by Charity Lynn Yancey</a>
+    <button class="install-button" id="install-app" type="button" hidden>Install app</button>
   </header>
 
   {% with messages = get_flashed_messages(with_categories=true) %}

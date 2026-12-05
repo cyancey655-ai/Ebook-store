@@ -177,3 +177,17 @@ main {
   color: #b71c1c;
   border: 1px solid #ef9a9a;
 }
+
+.install-button {
+  display: block;
+  margin: 0.75rem auto 0;
+  border: 2px solid #fff;
+  border-radius: 999px;
+  background: #8e24aa;
+  color: #fff;
+  padding: 0.55rem 1.1rem;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+.install-button[hidden] { display: none; }
